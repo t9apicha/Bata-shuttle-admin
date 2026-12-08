@@ -2,39 +2,118 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { Search, Plus, Bus, MoreVertical, Edit, Trash2 } from "lucide-react";
+import { Search, Plus, Bus, Loader2, X } from "lucide-react";
 
 export default function VehiclesPage() {
   const [vehicles, setVehicles] = useState<any[]>([]);
+  const [routesList, setRoutesList] = useState<any[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [isLoading, setIsLoading] = useState(true);
+  const [updatingId, setUpdatingId] = useState<number | null>(null);
 
-  // ฟังก์ชันดึงข้อมูลรถจากฐานข้อมูล (คุณสามารถปรับ query ให้ตรงกับโครงสร้างจริงได้)
+  // State สำหรับหน้าต่าง Pop-up เพิ่มรถ
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [name, setName] = useState("");
+  const [code, setCode] = useState("");
+  const [capacity, setCapacity] = useState("60");
+  const [routeId, setRouteId] = useState("");
+  const [status, setStatus] = useState("ACTIVE");
+
   useEffect(() => {
-    async function fetchVehicles() {
-      setIsLoading(true);
-      // สมมติว่ามีการ join ตาราง routes เพื่อเอาชื่อเส้นทางมาแสดง
-      const { data, error } = await supabase
-        .from("vehicles")
-        .select("*, routes(name, color)"); 
-      
-      if (data) {
-        setVehicles(data);
-      }
-      setIsLoading(false);
-    }
     fetchVehicles();
+    fetchRoutes();
   }, []);
 
-  // ฟังก์ชันกรองข้อมูลตามคำค้นหา
-  const filteredVehicles = vehicles.filter((v) =>
-    v.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    v.code?.toLowerCase().includes(searchTerm.toLowerCase())
+  async function fetchVehicles() {
+    setIsLoading(true);
+    const { data, error } = await supabase
+      .from("vehicles")
+      .select("*, routes(name, color)")
+      .order("id");
+
+    if (data) {
+      setVehicles(data);
+    } else if (error) {
+      console.error("Error fetching vehicles:", error);
+    }
+    setIsLoading(false);
+  }
+
+  async function fetchRoutes() {
+    const { data } = await supabase
+      .from("routes")
+      .select("id, name, code")
+      .order("id");
+
+    if (data) {
+      setRoutesList(data);
+    }
+  }
+
+  // ฟังก์ชันบันทึกข้อมูลรถคันใหม่ลง Supabase
+  const handleAddVehicle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || !code.trim()) return;
+
+    setIsSubmitting(true);
+    const { error } = await supabase.from("vehicles").insert([
+      {
+        name: name.trim(),
+        code: code.trim(),
+        capacity: Number(capacity) || 60,
+        routeId: routeId ? Number(routeId) : null,
+        status: status,
+        updatedAt: new Date().toISOString(),
+      },
+    ]);
+
+    if (!error) {
+      await fetchVehicles();
+      setName("");
+      setCode("");
+      setCapacity("60");
+      setRouteId("");
+      setStatus("ACTIVE");
+      setIsModalOpen(false);
+    } else {
+      console.error("Error adding vehicle:", error);
+      alert(`ไม่สามารถเพิ่มรถได้: ${error.message}`);
+    }
+    setIsSubmitting(false);
+  };
+
+  // ฟังก์ชันสลับสถานะ เปิดใช้งาน (ACTIVE) / ปิดใช้งาน (MAINTENANCE)
+  const toggleVehicleStatus = async (id: number, currentStatus: string) => {
+    setUpdatingId(id);
+    const newStatus = currentStatus === "ACTIVE" ? "MAINTENANCE" : "ACTIVE";
+
+    const { error } = await supabase
+      .from("vehicles")
+      .update({ status: newStatus, updatedAt: new Date().toISOString() })
+      .eq("id", id);
+
+    if (!error) {
+      setVehicles((prev) =>
+        prev.map((vehicle) =>
+          vehicle.id === id ? { ...vehicle, status: newStatus } : vehicle
+        )
+      );
+    } else {
+      console.error("Error updating vehicle status:", error);
+      alert("ไม่สามารถเปลี่ยนสถานะรถได้ กรุณาลองใหม่อีกครั้ง");
+    }
+    setUpdatingId(null);
+  };
+
+  const filteredVehicles = vehicles.filter(
+    (v) =>
+      v.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      v.code?.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   return (
-    <div className="min-h-screen bg-slate-50/50 p-6 space-y-6">
-      
+    <div className="min-h-screen w-full bg-slate-50 p-6 space-y-6">
       {/* ส่วนหัว (Header) */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
         <div className="flex items-center gap-4">
@@ -46,7 +125,10 @@ export default function VehiclesPage() {
             <p className="text-slate-500 text-sm mt-1">Manage all shuttle vehicles</p>
           </div>
         </div>
-        <button className="flex items-center gap-2 px-5 py-2.5 bg-blue-600 text-white hover:bg-blue-700 rounded-xl transition-all duration-200 font-semibold text-sm shadow-sm hover:shadow-md hover:shadow-blue-600/20 active:scale-[0.98]">
+        <button
+          onClick={() => setIsModalOpen(true)}
+          className="flex items-center gap-2 px-5 py-2.5 bg-blue-600 text-white hover:bg-blue-700 rounded-xl transition-all duration-200 font-semibold text-sm shadow-sm hover:shadow-md hover:shadow-blue-600/20 active:scale-[0.98] cursor-pointer"
+        >
           <Plus className="w-4 h-4" />
           Add Vehicle
         </button>
@@ -54,7 +136,6 @@ export default function VehiclesPage() {
 
       {/* ส่วนเนื้อหาหลัก (Main Content & Table) */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden flex flex-col">
-        
         {/* แถบค้นหา (Search Bar) */}
         <div className="p-5 border-b border-slate-100 bg-white">
           <div className="relative max-w-md">
@@ -76,18 +157,17 @@ export default function VehiclesPage() {
           <table className="w-full text-left text-sm text-slate-600">
             <thead className="bg-slate-50/80 text-slate-500 text-xs uppercase font-semibold border-b border-slate-100">
               <tr>
-                <th className="px-6 py-4 rounded-tl-lg">Name</th>
+                <th className="px-6 py-4">Name</th>
                 <th className="px-6 py-4">Code</th>
                 <th className="px-6 py-4">Capacity</th>
                 <th className="px-6 py-4">Assigned Route</th>
-                <th className="px-6 py-4">Status</th>
-                <th className="px-6 py-4 text-center rounded-tr-lg">Actions</th>
+                <th className="px-6 py-4 text-center">Status (คลิกเพื่อเปลี่ยน)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {isLoading ? (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-slate-400">
+                  <td colSpan={5} className="px-6 py-12 text-center text-slate-400">
                     <div className="flex flex-col items-center justify-center">
                       <div className="w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mb-3"></div>
                       กำลังโหลดข้อมูลยานพาหนะ...
@@ -95,58 +175,61 @@ export default function VehiclesPage() {
                   </td>
                 </tr>
               ) : filteredVehicles.length > 0 ? (
-                filteredVehicles.map((vehicle) => (
-                  <tr key={vehicle.id} className="hover:bg-slate-50/50 transition-colors group">
-                    <td className="px-6 py-4 font-medium text-slate-800">
-                      {vehicle.name}
-                    </td>
-                    <td className="px-6 py-4 text-slate-500">
-                      {vehicle.code}
-                    </td>
-                    <td className="px-6 py-4 text-slate-500">
-                      {vehicle.capacity} seats
-                    </td>
-                    <td className="px-6 py-4">
-                      {vehicle.routes?.name ? (
-                        <span className="flex items-center gap-2">
-                          <span 
-                            className="w-2 h-2 rounded-full" 
-                            style={{ backgroundColor: vehicle.routes?.color || '#3b82f6' }}
-                          ></span>
-                          {vehicle.routes.name}
-                        </span>
-                      ) : (
-                        <span className="text-slate-400 italic">Unassigned</span>
-                      )}
-                    </td>
-                    <td className="px-6 py-4">
-                      <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-bold tracking-wider uppercase border ${
-                        vehicle.status === 'ACTIVE' 
-                          ? 'bg-emerald-50 text-emerald-600 border-emerald-100/50' 
-                          : 'bg-amber-50 text-amber-600 border-amber-100/50'
-                      }`}>
-                        {vehicle.status}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 text-center">
-                      <div className="flex items-center justify-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <button className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors">
-                          <Edit className="w-4 h-4" />
+                filteredVehicles.map((vehicle) => {
+                  const isActive = vehicle.status === "ACTIVE";
+                  return (
+                    <tr key={vehicle.id} className="hover:bg-slate-50/50 transition-colors">
+                      <td className="px-6 py-4 font-bold text-slate-800">
+                        {vehicle.name}
+                      </td>
+                      <td className="px-6 py-4 text-slate-500">
+                        {vehicle.code}
+                      </td>
+                      <td className="px-6 py-4 text-slate-500">
+                        {vehicle.capacity} seats
+                      </td>
+                      <td className="px-6 py-4">
+                        {vehicle.routes?.name ? (
+                          <span className="inline-flex items-center gap-2 font-medium text-slate-700">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full"
+                              style={{ backgroundColor: vehicle.routes?.color || "#3b82f6" }}
+                            ></span>
+                            {vehicle.routes.name}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 italic">Unassigned</span>
+                        )}
+                      </td>
+                      <td className="px-6 py-4 text-center">
+                        <button
+                          onClick={() => toggleVehicleStatus(vehicle.id, vehicle.status)}
+                          disabled={updatingId === vehicle.id}
+                          title={isActive ? "คลิกเพื่อปิดใช้งานรถ" : "คลิกเพื่อเปิดใช้งานรถ"}
+                          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold tracking-wider uppercase border transition-all hover:scale-105 active:scale-95 ${
+                            isActive
+                              ? "bg-emerald-50 text-emerald-600 border-emerald-200 hover:bg-emerald-100 cursor-pointer shadow-sm"
+                              : "bg-amber-50 text-amber-600 border-amber-200 hover:bg-amber-100 cursor-pointer shadow-sm"
+                          } ${updatingId === vehicle.id ? "opacity-70 cursor-wait" : ""}`}
+                        >
+                          {updatingId === vehicle.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                isActive ? "bg-emerald-500" : "bg-amber-500"
+                              }`}
+                            ></span>
+                          )}
+                          {isActive ? "ACTIVE" : "MAINTENANCE"}
                         </button>
-                        <button className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors">
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                      {/* จุดสามจุด สำหรับตอนที่เมาส์ยังไม่ชี้ (Hover) */}
-                      <button className="p-2 text-slate-300 group-hover:hidden">
-                        <MoreVertical className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                      </td>
+                    </tr>
+                  );
+                })
               ) : (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-slate-400">
+                  <td colSpan={5} className="px-6 py-12 text-center text-slate-400">
                     ไม่พบข้อมูลยานพาหนะในระบบ
                   </td>
                 </tr>
@@ -155,6 +238,137 @@ export default function VehiclesPage() {
           </table>
         </div>
       </div>
+
+      {/* หน้าต่าง Pop-up (Modal) สำหรับเพิ่มรถคันใหม่ */}
+      {isModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-xl border border-slate-100 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            {/* หัว Modal */}
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-blue-50 text-blue-600 rounded-lg">
+                  <Bus className="w-5 h-5" />
+                </div>
+                <h2 className="text-lg font-bold text-slate-800">Add New Vehicle</h2>
+              </div>
+              <button
+                onClick={() => setIsModalOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* ฟอร์มกรอกข้อมูล */}
+            <form onSubmit={handleAddVehicle} className="p-6 space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                  ชื่อรถ (Vehicle Name) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="เช่น Tram 005"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 outline-none transition-all text-sm text-slate-800"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                    รหัสรถ (Code) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="เช่น TRAM-005"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 outline-none transition-all text-sm text-slate-800"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                    จำนวนที่นั่ง (Seats) *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    placeholder="60"
+                    value={capacity}
+                    onChange={(e) => setCapacity(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 outline-none transition-all text-sm text-slate-800"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                  เส้นทางเดินรถ (Assigned Route)
+                </label>
+                <select
+                  value={routeId}
+                  onChange={(e) => setRouteId(e.target.value)}
+                  className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 outline-none transition-all text-sm text-slate-800"
+                >
+                  <option value="">-- ยังไม่ระบุเส้นทาง (Unassigned) --</option>
+                  {routesList.map((route) => (
+                    <option key={route.id} value={route.id}>
+                      {route.code} - {route.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                  สถานะเริ่มต้น (Status)
+                </label>
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
+                  className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 outline-none transition-all text-sm text-slate-800"
+                >
+                  <option value="ACTIVE">ACTIVE (เปิดใช้งาน)</option>
+                  <option value="MAINTENANCE">MAINTENANCE (ปิดใช้งาน / ซ่อมบำรุง)</option>
+                </select>
+              </div>
+
+              {/* ปุ่มด้านล่าง Modal */}
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-blue-600 text-white hover:bg-blue-700 rounded-xl text-sm font-semibold shadow-sm transition-all disabled:opacity-60 cursor-pointer"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      กำลังบันทึก...
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="w-4 h-4" />
+                      เพิ่มรถเข้าระบบ
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
