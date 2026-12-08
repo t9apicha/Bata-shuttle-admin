@@ -2,7 +2,17 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { Search, Plus, Bus, Loader2, X } from "lucide-react";
+import {
+  Search,
+  Plus,
+  Bus,
+  Loader2,
+  X,
+  Pencil,
+  Save,
+  Trash2,
+  AlertTriangle,
+} from "lucide-react";
 
 export default function VehiclesPage() {
   const [vehicles, setVehicles] = useState<any[]>([]);
@@ -11,9 +21,16 @@ export default function VehiclesPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
 
-  // State สำหรับหน้าต่าง Pop-up เพิ่มรถ
+  // State สำหรับหน้าต่าง Pop-up (เพิ่มและแก้ไขข้อมูลรถ)
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingVehicle, setEditingVehicle] = useState<any | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // State สำหรับหน้าต่าง Pop-up ยืนยันการลบรถ
+  const [deletingVehicle, setDeletingVehicle] = useState<any | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  // State ฟอร์มข้อมูลรถ
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [capacity, setCapacity] = useState("60");
@@ -51,39 +68,92 @@ export default function VehiclesPage() {
     }
   }
 
-  // ฟังก์ชันบันทึกข้อมูลรถคันใหม่ลง Supabase
-  const handleAddVehicle = async (e: React.FormEvent) => {
+  // เปิดหน้าต่างสำหรับเพิ่มรถคันใหม่
+  const openAddModal = () => {
+    setEditingVehicle(null);
+    setName("");
+    setCode("");
+    setCapacity("60");
+    setRouteId("");
+    setStatus("ACTIVE");
+    setIsModalOpen(true);
+  };
+
+  // เปิดหน้าต่างสำหรับแก้ไขข้อมูลรถคันที่เลือก
+  const openEditModal = (vehicle: any) => {
+    setEditingVehicle(vehicle);
+    setName(vehicle.name || "");
+    setCode(vehicle.code || "");
+    setCapacity(vehicle.capacity ? String(vehicle.capacity) : "60");
+    setRouteId(vehicle.routeId ? String(vehicle.routeId) : "");
+    setStatus(vehicle.status || "ACTIVE");
+    setIsModalOpen(true);
+  };
+
+  // บันทึกข้อมูล (รองรับทั้งเพิ่มใหม่และแก้ไข)
+  const handleSaveVehicle = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !code.trim()) return;
 
     setIsSubmitting(true);
-    const { error } = await supabase.from("vehicles").insert([
-      {
-        name: name.trim(),
-        code: code.trim(),
-        capacity: Number(capacity) || 60,
-        routeId: routeId ? Number(routeId) : null,
-        status: status,
-        updatedAt: new Date().toISOString(),
-      },
-    ]);
+    const payload = {
+      name: name.trim(),
+      code: code.trim(),
+      capacity: Number(capacity) || 60,
+      routeId: routeId ? Number(routeId) : null,
+      status: status,
+      updatedAt: new Date().toISOString(),
+    };
 
-    if (!error) {
-      await fetchVehicles();
-      setName("");
-      setCode("");
-      setCapacity("60");
-      setRouteId("");
-      setStatus("ACTIVE");
-      setIsModalOpen(false);
+    if (editingVehicle) {
+      const { error } = await supabase
+        .from("vehicles")
+        .update(payload)
+        .eq("id", editingVehicle.id);
+
+      if (!error) {
+        await fetchVehicles();
+        setIsModalOpen(false);
+        setEditingVehicle(null);
+      } else {
+        console.error("Error updating vehicle:", error);
+        alert(`ไม่สามารถแก้ไขข้อมูลรถได้: ${error.message}`);
+      }
     } else {
-      console.error("Error adding vehicle:", error);
-      alert(`ไม่สามารถเพิ่มรถได้: ${error.message}`);
+      const { error } = await supabase.from("vehicles").insert([payload]);
+
+      if (!error) {
+        await fetchVehicles();
+        setIsModalOpen(false);
+      } else {
+        console.error("Error adding vehicle:", error);
+        alert(`ไม่สามารถเพิ่มรถได้: ${error.message}`);
+      }
     }
     setIsSubmitting(false);
   };
 
-  // ฟังก์ชันสลับสถานะ เปิดใช้งาน (ACTIVE) / ปิดใช้งาน (MAINTENANCE)
+  // ยืนยันการลบข้อมูลรถออกจาก Supabase
+  const handleDeleteVehicle = async () => {
+    if (!deletingVehicle) return;
+
+    setIsDeleting(true);
+    const { error } = await supabase
+      .from("vehicles")
+      .delete()
+      .eq("id", deletingVehicle.id);
+
+    if (!error) {
+      setVehicles((prev) => prev.filter((v) => v.id !== deletingVehicle.id));
+      setDeletingVehicle(null);
+    } else {
+      console.error("Error deleting vehicle:", error);
+      alert(`ไม่สามารถลบรถได้: ${error.message}`);
+    }
+    setIsDeleting(false);
+  };
+
+  // สลับสถานะ เปิดใช้งาน (ACTIVE) / ปิดใช้งาน (MAINTENANCE)
   const toggleVehicleStatus = async (id: number, currentStatus: string) => {
     setUpdatingId(id);
     const newStatus = currentStatus === "ACTIVE" ? "MAINTENANCE" : "ACTIVE";
@@ -126,7 +196,7 @@ export default function VehiclesPage() {
           </div>
         </div>
         <button
-          onClick={() => setIsModalOpen(true)}
+          onClick={openAddModal}
           className="flex items-center gap-2 px-5 py-2.5 bg-blue-600 text-white hover:bg-blue-700 rounded-xl transition-all duration-200 font-semibold text-sm shadow-sm hover:shadow-md hover:shadow-blue-600/20 active:scale-[0.98] cursor-pointer"
         >
           <Plus className="w-4 h-4" />
@@ -162,12 +232,13 @@ export default function VehiclesPage() {
                 <th className="px-6 py-4">Capacity</th>
                 <th className="px-6 py-4">Assigned Route</th>
                 <th className="px-6 py-4 text-center">Status (คลิกเพื่อเปลี่ยน)</th>
+                <th className="px-6 py-4 text-center">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {isLoading ? (
                 <tr>
-                  <td colSpan={5} className="px-6 py-12 text-center text-slate-400">
+                  <td colSpan={6} className="px-6 py-12 text-center text-slate-400">
                     <div className="flex flex-col items-center justify-center">
                       <div className="w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mb-3"></div>
                       กำลังโหลดข้อมูลยานพาหนะ...
@@ -224,12 +295,33 @@ export default function VehiclesPage() {
                           {isActive ? "ACTIVE" : "MAINTENANCE"}
                         </button>
                       </td>
+                      <td className="px-6 py-4">
+                        <div className="flex items-center justify-center gap-2">
+                          <button
+                            onClick={() => openEditModal(vehicle)}
+                            title="แก้ไขข้อมูลรถ"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-blue-50 hover:text-blue-600 border border-slate-200 hover:border-blue-200 transition-colors cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            แก้ไข
+                          </button>
+
+                          <button
+                            onClick={() => setDeletingVehicle(vehicle)}
+                            title="ลบรถออกจากระบบ"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-600 hover:text-white border border-red-200 hover:border-red-600 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            ลบ
+                          </button>
+                        </div>
+                      </td>
                     </tr>
                   );
                 })
               ) : (
                 <tr>
-                  <td colSpan={5} className="px-6 py-12 text-center text-slate-400">
+                  <td colSpan={6} className="px-6 py-12 text-center text-slate-400">
                     ไม่พบข้อมูลยานพาหนะในระบบ
                   </td>
                 </tr>
@@ -239,17 +331,19 @@ export default function VehiclesPage() {
         </div>
       </div>
 
-      {/* หน้าต่าง Pop-up (Modal) สำหรับเพิ่มรถคันใหม่ */}
+      {/* หน้าต่าง Pop-up (Modal) สำหรับเพิ่มและแก้ไขข้อมูลรถ */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
           <div className="bg-white w-full max-w-md rounded-2xl shadow-xl border border-slate-100 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
             {/* หัว Modal */}
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 bg-blue-50 text-blue-600 rounded-lg">
-                  <Bus className="w-5 h-5" />
+                  {editingVehicle ? <Pencil className="w-5 h-5" /> : <Bus className="w-5 h-5" />}
                 </div>
-                <h2 className="text-lg font-bold text-slate-800">Add New Vehicle</h2>
+                <h2 className="text-lg font-bold text-slate-800">
+                  {editingVehicle ? `แก้ไขข้อมูล ${editingVehicle.name}` : "Add New Vehicle"}
+                </h2>
               </div>
               <button
                 onClick={() => setIsModalOpen(false)}
@@ -260,7 +354,7 @@ export default function VehiclesPage() {
             </div>
 
             {/* ฟอร์มกรอกข้อมูล */}
-            <form onSubmit={handleAddVehicle} className="p-6 space-y-4">
+            <form onSubmit={handleSaveVehicle} className="p-6 space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
                   ชื่อรถ (Vehicle Name) *
@@ -326,7 +420,7 @@ export default function VehiclesPage() {
 
               <div>
                 <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
-                  สถานะเริ่มต้น (Status)
+                  สถานะรถ (Status)
                 </label>
                 <select
                   value={status}
@@ -357,6 +451,11 @@ export default function VehiclesPage() {
                       <Loader2 className="w-4 h-4 animate-spin" />
                       กำลังบันทึก...
                     </>
+                  ) : editingVehicle ? (
+                    <>
+                      <Save className="w-4 h-4" />
+                      บันทึกการแก้ไข
+                    </>
                   ) : (
                     <>
                       <Plus className="w-4 h-4" />
@@ -366,6 +465,54 @@ export default function VehiclesPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* หน้าต่าง Pop-up ยืนยันการลบข้อมูลรถ */}
+      {deletingVehicle && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+          <div className="bg-white w-full max-w-sm rounded-2xl shadow-xl border border-slate-100 p-6 animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex flex-col items-center text-center">
+              <div className="w-12 h-12 rounded-full bg-red-50 text-red-600 flex items-center justify-center mb-4">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <h3 className="text-lg font-bold text-slate-800">ยืนยันการลบข้อมูลรถ</h3>
+              <p className="text-sm text-slate-500 mt-2 leading-relaxed">
+                คุณแน่ใจหรือไม่ว่าต้องการลบ{" "}
+                <span className="font-bold text-slate-800">{deletingVehicle.name}</span>{" "}
+                ({deletingVehicle.code}) ออกจากระบบ? การดำเนินการนี้ไม่สามารถย้อนกลับได้
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3 mt-6">
+              <button
+                type="button"
+                onClick={() => setDeletingVehicle(null)}
+                disabled={isDeleting}
+                className="flex-1 px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteVehicle}
+                disabled={isDeleting}
+                className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-semibold text-white bg-red-600 hover:bg-red-700 shadow-sm shadow-red-600/20 transition-all cursor-pointer disabled:opacity-60"
+              >
+                {isDeleting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    กำลังลบ...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-4 h-4" />
+                    ยืนยันการลบ
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}
